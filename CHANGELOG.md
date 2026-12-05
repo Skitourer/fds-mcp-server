@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.24.2](https://github.com/Skitourer/fds-mcp-server/compare/v0.24.1...v0.24.2) (2026-12-05)
+
+
+### Bug Fixes
+
+* count burners switched on by a control from their activation in hrr_check ([#109](https://github.com/Skitourer/fds-mcp-server/issues/109)) ([086c56d](https://github.com/Skitourer/fds-mcp-server/commit/086c56d968731d83b073284a57db7268464f7163))
+
+
+### Documentation
+
+* list the required checks of the main ruleset in AGENTS.md ([#107](https://github.com/Skitourer/fds-mcp-server/issues/107)) ([eea7c46](https://github.com/Skitourer/fds-mcp-server/commit/eea7c46d157726ce83307adb35c6819789cae51c))
+
 ## [0.24.1](https://github.com/Skitourer/fds-mcp-server/compare/v0.24.0...v0.24.1) (2026-12-05)
 
 
