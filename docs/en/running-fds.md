@@ -102,7 +102,8 @@ the MCP server. Hosts and commands are never chosen by the client.
   (only the input file is uploaded).
 - `fds_get_status` asks the scheduler: `queued` while the job waits, then `running`;
   the text outputs (`.out`, `_steps.csv`, `_hrr.csv`, `_devc.csv`, `.log`) are copied
-  back at each call, every `CHID*` output once the job has ended. A job that ends
+  back at each call, every `CHID*` output once the job has ended. The run stays
+  `running` until the scheduler ends the job, even after FDS's final message. A job that ends
   without FDS's final message (time limit, node failure) is `failed`. The result,
   chart and report tools then read the copied files.
 - `fds_stop_simulation` cancels a waiting job, or creates `CHID.stop` remotely.

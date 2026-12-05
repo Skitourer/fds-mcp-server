@@ -115,7 +115,9 @@ client.
   envoyé).
 - `fds_get_status` interroge l'ordonnanceur : `queued` tant que le job attend, puis
   `running` ; les sorties texte (`.out`, `_steps.csv`, `_hrr.csv`, `_devc.csv`, `.log`)
-  sont rapatriées à chaque appel, toutes les sorties `CHID*` une fois le job terminé. Un
+  sont rapatriées à chaque appel, toutes les sorties `CHID*` une fois le job terminé. Le
+  calcul reste `running` tant que l'ordonnanceur n'a pas terminé le job, même après le
+  message final de FDS. Un
   job qui se termine sans le message final de FDS (limite de temps, panne de nœud) est
   `failed`. Les outils de résultats, de graphiques et de rapport lisent ensuite les
   fichiers rapatriés.
