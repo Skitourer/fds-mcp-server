@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.24.1](https://github.com/Skitourer/fds-mcp-server/compare/v0.24.0...v0.24.1) (2026-12-05)
+
+
+### Bug Fixes
+
+* follow purged Slurm jobs; test remote runs on a Slurm container ([#105](https://github.com/Skitourer/fds-mcp-server/issues/105)) ([889d81d](https://github.com/Skitourer/fds-mcp-server/commit/889d81ddb03bcdd019e79608b32a077ec0a487bc))
+
 ## [0.24.0](https://github.com/Skitourer/fds-mcp-server/compare/v0.23.0...v0.24.0) (2026-12-05)
 
 
