@@ -369,7 +369,8 @@ tested through `httpx2.ASGITransport`.
   GitHub App (ADR 0004).
 - Repository settings (applied 2026-12): squash merge only (PR title, commit details
   kept), head branches deleted after merge; ruleset `main` without bypass (no deletion,
-  no force push, linear history, PR with squash only, the 5 CI checks required); secret
+  no force push, linear history, PR with squash only; required checks: the 4 `Checks`
+  jobs, `FDS (Linux)`, `Remote runs (Slurm)`, `Docs`, `Secret scan`); secret
   scanning and push protection, Dependabot alerts and security updates, CodeQL default
   setup, private vulnerability reporting; read-only workflow token, Actions cannot
   create or approve PRs; wiki and projects off. Environment `pypi` for PyPI publishing.
