@@ -135,3 +135,83 @@ def test_hrr_file_without_hrr_column(tmp_path: Path) -> None:
     case.write_text(BURNER.format(surface="", extra=""), encoding="utf-8")
     report: Any = check_case(case, hrr_file)
     assert report["reason"] == "no HRR column in case_hrr.csv."
+
+
+SWITCHED = """
+&HEAD CHID='spread' /
+&MESH IJK=10,10,10, XB=0,1,0,1,0,1 /
+&SURF ID='FIRST', HRRPUA=1000., TAU_Q=-10. /
+&VENT XB=0.1,0.3,0.4,0.6,0,0, SURF_ID='FIRST' /
+&SURF ID='SECOND', HRRPUA=1000., TAU_Q=-10. /
+&VENT XB=0.7,0.9,0.4,0.6,0,0, SURF_ID='SECOND', CTRL_ID='SECOND_ON' /
+&DEVC ID='FLUX', QUANTITY='GAUGE HEAT FLUX', XYZ=0.8,0.5,0, IOR=3, SETPOINT=15. /
+&CTRL ID='SECOND_ON', FUNCTION_TYPE='ANY', INPUT_ID='FLUX' /
+&TAIL /
+"""
+
+
+def _write_run(folder: Path, log_rows: str, end: int = 40) -> Path:
+    """Input file, HRR file following the burners as FDS would, and the control log."""
+    (folder / "spread.fds").write_text(SWITCHED, encoding="utf-8")
+    (folder / "spread_devc_ctrl_log.csv").write_text(
+        "Time (s),Type,ID,State,Value,Units\n" + log_rows, encoding="utf-8"
+    )
+    prescribed = prescribed_hrr(parse_text(SWITCHED), {"SECOND_ON": _events(log_rows)})
+    rows = "".join(f"{time},{prescribed.at(time)}\n" for time in range(end + 1))
+    hrr_file = folder / "spread_hrr.csv"
+    hrr_file.write_text("s,kW\nTime,HRR\n" + rows, encoding="utf-8")
+    return hrr_file
+
+
+def _events(log_rows: str) -> list[tuple[float, bool]]:
+    cells = [row.split(",") for row in log_rows.splitlines() if row]
+    return [(float(cell[0]), cell[3].strip() == "T") for cell in cells]
+
+
+def test_burner_switched_on_by_a_control_starts_at_its_activation(
+    tmp_path: Path,
+) -> None:
+    # Fire spread between cars: the second burner is on only once its control
+    # activates, and FDS starts its ramp then.
+    hrr_file = _write_run(tmp_path, "20.,CTRL,SECOND_ON,T,1.,\n")
+    report: Any = check_case(tmp_path / "spread.fds", hrr_file)
+    assert report["verdict"] == "as prescribed"
+    assert report["ratio"] == pytest.approx(1.0)
+    prescribed = prescribed_hrr(parse_text(SWITCHED), {"SECOND_ON": [(20.0, True)]})
+    assert prescribed.at(19.0) == pytest.approx(40.0)
+    assert prescribed.at(25.0) == pytest.approx(40.0 + 10.0)
+
+
+def test_burner_never_switched_on_is_left_out(tmp_path: Path) -> None:
+    hrr_file = _write_run(tmp_path, "")
+    report: Any = check_case(tmp_path / "spread.fds", hrr_file)
+    # Only the first burner, 40 kW at its peak, counts.
+    assert report["prescribed_mean_kw"] <= 40.0
+    assert report["verdict"] == "as prescribed"
+
+
+def test_burner_switched_off_and_initial_state() -> None:
+    records = parse_text(SWITCHED)
+    off = prescribed_hrr(records, {"SECOND_ON": [(5.0, True), (15.0, False)]})
+    assert off.at(10.0) == pytest.approx(40.0 + 10.0)
+    assert off.at(15.0) == pytest.approx(40.0)
+    initially_on = parse_text(
+        SWITCHED.replace("INPUT_ID='FLUX'", "INPUT_ID='FLUX', INITIAL_STATE=.TRUE.")
+    )
+    on = prescribed_hrr(initially_on, {"SECOND_ON": [(30.0, False)]})
+    assert on.at(10.0) == pytest.approx(80.0)
+    assert on.at(30.0) == pytest.approx(40.0)
+
+
+def test_switched_burner_without_control_log() -> None:
+    with pytest.raises(NotComparable, match="activation times are unknown"):
+        prescribed_hrr(parse_text(SWITCHED))
+
+
+def test_switched_obstruction_cannot_be_compared() -> None:
+    text = SWITCHED.replace(
+        "&VENT XB=0.7,0.9,0.4,0.6,0,0, SURF_ID='SECOND', CTRL_ID='SECOND_ON' /",
+        "&OBST XB=0.7,0.9,0.4,0.6,0,0.1, SURF_ID='SECOND', CTRL_ID='SECOND_ON' /",
+    )
+    with pytest.raises(NotComparable, match=r"OBST at line \d+ .* by SECOND_ON"):
+        prescribed_hrr(parse_text(text), {})

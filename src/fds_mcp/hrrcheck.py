@@ -5,6 +5,11 @@ or, without it, by TAU_Q: tanh(t / TAU_Q) when positive, (t / |TAU_Q|)^2 up to
 |TAU_Q| when negative, TAU_Q = 1 s by default (FDS User Guide, "Time-Dependent
 Heat Release Rate"). FDS adjusts the mass flux of a burner to its specified area,
 so the two curves should agree when the fuel burns where it is released.
+
+A burner on a VENT switched by a control (CTRL_ID or DEVC_ID) burns only while the
+control is on, and FDS starts its ramp when it switches on (``Source/init.f90`` sets
+``T_IGN`` at vent activation, ``Source/wall.f90`` evaluates ramps at ``T - T_IGN``);
+the switching times come from CHID_devc_ctrl_log.csv.
 """
 
 from __future__ import annotations
@@ -19,7 +24,7 @@ from typing import Literal
 from .fires import Fire, burning_surfaces, find_fires
 from .geometry import build_domain
 from .parser import FDSParseError, NamelistRecord, parse_file
-from .results import ResultsError, is_local_file, read_fds_csv
+from .results import ResultsError, is_local_file, read_activations, read_fds_csv
 
 DEFAULT_TAU_Q = 1.0  # s, FDS User Guide
 # Fraction of the prescribed peak above which the comparison window starts: the
@@ -33,23 +38,30 @@ HRR_COLUMN = "HRR"
 MAX_SCANNED = 50
 
 Verdict = Literal["as prescribed", "below", "above"]
+# State changes of each control or device by ID: (time in s, switched on).
+Switches = dict[str, list[tuple[float, bool]]]
 
 
 @dataclass
 class Ramp:
-    """Time scaling of one burning surface."""
+    """Time scaling of one burning surface, on from ``start_s`` until ``end_s``."""
 
     times: list[float] = field(default_factory=lambda: [])
     fractions: list[float] = field(default_factory=lambda: [])
     tau: float = DEFAULT_TAU_Q
+    start_s: float = 0.0
+    end_s: float = math.inf
 
     def fraction(self, time: float) -> float:
         """Fraction of the peak HRR at ``time`` s."""
+        if not self.start_s <= time < self.end_s:
+            return 0.0
+        elapsed = time - self.start_s
         if self.times:
-            return _interpolate(self.times, self.fractions, time)
+            return _interpolate(self.times, self.fractions, elapsed)
         if self.tau < 0:
-            return min(1.0, (time / -self.tau) ** 2)
-        return math.tanh(time / self.tau)
+            return min(1.0, (elapsed / -self.tau) ** 2)
+        return math.tanh(elapsed / self.tau)
 
 
 @dataclass
@@ -72,8 +84,14 @@ class NotComparable(ValueError):
     """The input file does not prescribe an HRR that can be compared."""
 
 
-def prescribed_hrr(records: list[NamelistRecord]) -> Prescribed:
-    """HRR prescribed by the burners of a case; NotComparable if it cannot be known."""
+def prescribed_hrr(
+    records: list[NamelistRecord], switches: Switches | None = None
+) -> Prescribed:
+    """HRR prescribed by the burners of a case; NotComparable if it cannot be known.
+
+    ``switches`` gives the logged state changes of controls and devices, needed
+    when a burner is switched on by one; None when no log was found.
+    """
     if any(record.group == "MATL" for record in records):
         raise NotComparable(
             "the case has MATL records: pyrolysis models release fuel that the input "
@@ -85,13 +103,62 @@ def prescribed_hrr(records: list[NamelistRecord]) -> Prescribed:
         raise NotComparable("no burner (SURF with HRRPUA or MLRPUA) is applied.")
     surfaces = burning_surfaces(records)
     ramps = _ramps(records)
+    objects = {(record.group, record.line): record for record in records}
     burners: list[tuple[float, Ramp]] = []
     for fire in burning:
         surface = surfaces[fire.surf_id][0]
         if surface.number("SPREAD_RATE") is not None:
             raise NotComparable(f"SURF {fire.surf_id} spreads (SPREAD_RATE).")
-        burners.append((_peak(fire), _ramp(surface, ramps)))
+        ramp = _ramp(surface, ramps)
+        trigger = _trigger(fire, objects)
+        if trigger is not None:
+            ramp.start_s, ramp.end_s = _on_interval(trigger, records, switches)
+        burners.append((_peak(fire), ramp))
     return Prescribed(burners)
+
+
+def _trigger(fire: Fire, objects: dict[tuple[str, int], NamelistRecord]) -> str | None:
+    """Control or device that switches the burner's vents, None if always on."""
+    triggers: set[str | None] = set()
+    for key in fire.objects:
+        record = objects[key]
+        trigger = record.text("CTRL_ID") or record.text("DEVC_ID")
+        if trigger is not None and record.group == "OBST":
+            raise NotComparable(
+                f"OBST at line {record.line} with SURF {fire.surf_id} is created or "
+                f"removed by {trigger}: its burning time is not prescribed."
+            )
+        triggers.add(trigger)
+    if len(triggers) > 1:
+        raise NotComparable(
+            f"the vents of SURF {fire.surf_id} are switched by different controls: "
+            "give each its own SURF to compare them."
+        )
+    return triggers.pop()
+
+
+def _on_interval(
+    trigger: str, records: list[NamelistRecord], switches: Switches | None
+) -> tuple[float, float]:
+    """First time span in s during which ``trigger`` is on (start inf if never)."""
+    if switches is None:
+        raise NotComparable(
+            f"a burner is switched by {trigger} and the activation times are unknown: "
+            "CHID_devc_ctrl_log.csv was not found next to the HRR file."
+        )
+    initially_on = any(
+        record.group in ("CTRL", "DEVC")
+        and record.text("ID") == trigger
+        and record.params.get("INITIAL_STATE") is True
+        for record in records
+    )
+    start = 0.0 if initially_on else None
+    for time, switched_on in sorted(switches.get(trigger, [])):
+        if switched_on and start is None:
+            start = time
+        elif not switched_on and start is not None:
+            return start, time
+    return (math.inf if start is None else start), math.inf
 
 
 def _peak(fire: Fire) -> float:
@@ -219,7 +286,7 @@ def check_case(input_file: Path | None, hrr_file: Path) -> dict[str, object]:
                 "no .fds file with this CHID in the output folder: the prescribed HRR "
                 "is unknown."
             )
-        prescribed = prescribed_hrr(parse_file(input_file))
+        prescribed = prescribed_hrr(parse_file(input_file), _switches(hrr_file))
         table = read_fds_csv(hrr_file)
         if HRR_COLUMN not in table.names:
             raise NotComparable(f"no {HRR_COLUMN} column in {hrr_file.name}.")
@@ -231,3 +298,19 @@ def check_case(input_file: Path | None, hrr_file: Path) -> dict[str, object]:
         )
     except (NotComparable, FDSParseError, ResultsError) as error:
         return {"comparable": False, "reason": str(error)}
+
+
+def _switches(hrr_file: Path) -> Switches | None:
+    """State changes logged next to CHID_hrr.csv, by control or device ID."""
+    chid = hrr_file.name.removesuffix("_hrr.csv")
+    activations = read_activations(hrr_file.parent, chid)
+    if activations is None:
+        return None
+    switches: Switches = {}
+    for event in activations:
+        time, identifier = event["time_s"], event["id"]
+        if isinstance(time, float) and isinstance(identifier, str):
+            switches.setdefault(identifier, []).append(
+                (time, event["activated"] is True)
+            )
+    return switches
