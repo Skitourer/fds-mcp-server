@@ -193,6 +193,20 @@ def test_running_job_before_fds_writes(tool: Tool, cluster: FakeCluster) -> None
     assert tool("fds_get_status", job_id="study/mini.fds")["state"] == "running"
 
 
+def test_job_still_ending_after_fds_finished_is_running(
+    tool: Tool, cluster: FakeCluster
+) -> None:
+    # FDS has written its final message, but the scheduler has not ended the job
+    # yet (COMPLETING): the final outputs are not copied, so the run is not over.
+    tool("fds_run_simulation", path="study/mini.fds", target="remote")
+    cluster.states["100"] = "COMPLETING"
+    shutil.copy(OUT_DIR / "completed.out", cluster.only_folder() / "mini.out")
+    status = tool("fds_get_status", job_id="study/mini.fds")
+    assert status["state"] == "running"
+    assert status["remote"]["outputs_copied"] is False
+    assert "ending" in status["message"]
+
+
 def test_pending_job_is_cancelled(tool: Tool, cluster: FakeCluster) -> None:
     tool("fds_run_simulation", path="study/mini.fds", target="remote")
     stopped = tool("fds_stop_simulation", job_id="study/mini.fds")

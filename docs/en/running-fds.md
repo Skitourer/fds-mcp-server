@@ -69,10 +69,11 @@ once and compared with `fds_compare_results` once done.
 
 ## Remote runs
 
-!!! warning "Experimental"
-    Remote runs are tested against a simulated cluster only, not yet on a real one.
-    If you use them, please report your cluster's setup (scheduler, launcher, login
-    method) and what worked or failed in an issue.
+!!! note "Tested on a single-node Slurm cluster"
+    Each change is tested against a real single-node Slurm cluster in a container
+    (real `ssh`, `scp`, `sbatch`, `squeue`, `scancel`; [ADR 0027](adr/0027-remote-runs-against-a-slurm-container.md)),
+    not on a production cluster. If you use one, please report its setup (scheduler,
+    launcher, login method) and what worked or failed in an issue.
 
 Large cases can run on a compute server (an HPC cluster with Slurm, or a big machine
 reached over SSH) instead of the machine of the MCP server. The target is configured on
@@ -101,7 +102,8 @@ the MCP server. Hosts and commands are never chosen by the client.
   (only the input file is uploaded).
 - `fds_get_status` asks the scheduler: `queued` while the job waits, then `running`;
   the text outputs (`.out`, `_steps.csv`, `_hrr.csv`, `_devc.csv`, `.log`) are copied
-  back at each call, every `CHID*` output once the job has ended. A job that ends
+  back at each call, every `CHID*` output once the job has ended. The run stays
+  `running` until the scheduler ends the job, even after FDS's final message. A job that ends
   without FDS's final message (time limit, node failure) is `failed`. The result,
   chart and report tools then read the copied files.
 - `fds_stop_simulation` cancels a waiting job, or creates `CHID.stop` remotely.

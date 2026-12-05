@@ -41,6 +41,8 @@ NO_REMOTE = (
     "no remote target is configured on this server: its administrator sets "
     "FDS_MCP_REMOTE_HOST and FDS_MCP_REMOTE_DIR; or use target 'local'."
 )
+# What CHID.out says while FDS has not finished yet.
+RUNNING_STATES = ("running", "not started")
 NEXT_STEP = {
     "queued": "Waiting for a running simulation to end; call fds_get_status again "
     "later. fds_stop_simulation takes it out of the queue.",
@@ -222,6 +224,11 @@ def register_simulation_tools(
                 "Waiting in the remote scheduler's queue; call fds_get_status again "
                 "later. fds_stop_simulation cancels it."
             )
+        elif remote_state == "running" and status.state not in RUNNING_STATES:
+            report["message"] = (
+                "FDS has finished; the remote job is ending and its outputs are "
+                "copied back when it ends. Call fds_get_status again in a moment."
+            )
         return report
 
     @tool(
@@ -380,9 +387,10 @@ def _remote_status(status: RunStatus, state: RemoteState, case: Case) -> RunStat
     if state == "pending":
         return RunStatus("queued", tracked=True)
     if state == "running":
-        running = "running" if status.state == "not started" else status.state
-        return replace(status, state=running, tracked=True)
-    if status.state in ("running", "not started"):
+        # Even when CHID.out already has FDS's final message, the outputs are only
+        # all copied once the scheduler ends the job (Slurm COMPLETING).
+        return replace(status, state="running", tracked=True)
+    if status.state in RUNNING_STATES:
         # The job is gone but FDS never wrote its final message.
         return replace(
             status,
